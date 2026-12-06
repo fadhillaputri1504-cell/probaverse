@@ -2,7 +2,12 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PROBAVERSE" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="format-detection" content="telephone=no" />
     <title>PROBAVERSE SMA — Belajar Peluang, Statistika & Kombinatorika</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -11489,6 +11494,119 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
             return r;
           };
         }
+      })();
+    </script>
+
+    <script>
+      /* ==================== TAMBAHAN: KOMPATIBILITAS IPHONE / iPad (iOS) ====================
+         Hanya aktif di iPhone & iPad. Perangkat lain tidak berubah.
+         - Unduh file (CSV, sertifikat PNG): memakai menu Bagikan iOS ("Simpan ke File" / "Simpan Gambar")
+         - Cetak/Unduh materi: dibuka di tab baru karena file .html tidak bisa dijalankan dari aplikasi File iPhone
+         - Layar poni/garis bawah (safe area) dan kolom isian tidak zoom sendiri */
+      (function () {
+        const ua = navigator.userAgent || "";
+        const IOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        window.__isIOS = IOS;
+        if (!IOS) return;
+        document.documentElement.classList.add("is-ios");
+
+        const css = document.createElement("style");
+        css.textContent =
+          "html.is-ios{-webkit-text-size-adjust:100%}" +
+          "html.is-ios body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}" +
+          "html.is-ios #mobile-bottom-nav{padding-bottom:calc(0.375rem + env(safe-area-inset-bottom,0px))}" +
+          "html.is-ios button,html.is-ios a,html.is-ios [role=button]{-webkit-tap-highlight-color:transparent;touch-action:manipulation}" +
+          "@media (max-width:767px){html.is-ios input,html.is-ios textarea,html.is-ios select:not(#global-grade-select){font-size:16px !important}}";
+        document.head.appendChild(css);
+
+        const OrigBlob = window.Blob;
+        const origCreate = URL.createObjectURL.bind(URL);
+        const origClick = HTMLAnchorElement.prototype.click;
+        const blobMap = new Map();
+
+        // Ingat Blob yang dibuat agar bisa dibagikan langsung (tanpa menunggu, supaya izin sentuhan tidak hilang)
+        URL.createObjectURL = function (obj) {
+          const u = origCreate(obj);
+          if (obj instanceof OrigBlob) blobMap.set(u, obj);
+          return u;
+        };
+        // CSV diberi BOM UTF-8 agar huruf terbaca benar di Numbers / Excel iPhone
+        window.Blob = class extends OrigBlob {
+          constructor(parts, opts) {
+            if (opts && /text\/csv/i.test(opts.type || "") && Array.isArray(parts)) parts = ["\uFEFF", ...parts];
+            super(parts, opts);
+          }
+        };
+
+        const toast = (m) => { if (typeof showInfoToast === "function") showInfoToast(m); };
+
+        function dataUrlToBlob(u) {
+          const i = u.indexOf(",");
+          const head = u.slice(0, i), body = u.slice(i + 1);
+          const mime = (head.match(/^data:([^;,]+)/) || [])[1] || "application/octet-stream";
+          if (/;base64/i.test(head)) {
+            const bin = atob(body), arr = new Uint8Array(bin.length);
+            for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+            return new OrigBlob([arr], { type: mime });
+          }
+          return new OrigBlob([decodeURIComponent(body)], { type: mime });
+        }
+
+        function anchorSave(blob, name) {
+          const url = origCreate(blob);
+          const a = document.createElement("a");
+          a.href = url; a.download = name; a.style.display = "none";
+          document.body.appendChild(a);
+          origClick.call(a);
+          setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+        }
+
+        function saveOnIOS(blob, name) {
+          try {
+            const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+              navigator.share({ files: [file], title: name }).catch((e) => {
+                if (!e || e.name !== "AbortError") anchorSave(blob, name);
+              });
+              return;
+            }
+          } catch (e) {}
+          anchorSave(blob, name);
+        }
+
+        // Semua unduhan lewat <a download href="blob:/data:"> diarahkan ke cara yang didukung iPhone
+        HTMLAnchorElement.prototype.click = function () {
+          const name = this.getAttribute("download");
+          const href = this.href || "";
+          if (name !== null && /^(blob:|data:)/.test(href)) {
+            let blob = blobMap.get(href) || null;
+            if (!blob && href.startsWith("data:")) { try { blob = dataUrlToBlob(href); } catch (e) {} }
+            if (blob) {
+              saveOnIOS(blob, name || "file");
+              if (/image\//.test(blob.type)) toast('Pilih "Simpan Gambar" untuk menyimpan ke Foto.');
+              else toast('Pilih "Simpan ke File" untuk menyimpan.');
+              return;
+            }
+          }
+          return origClick.apply(this, arguments);
+        };
+
+        // Cetak / Unduh materi: buka pratinjau di tab baru (tombol "Cetak / Simpan PDF" di dalamnya bekerja di Safari)
+        function openMateriTab() {
+          const t = document.getElementById("mr-title");
+          if (!t || !t.textContent.trim()) { toast("Buka salah satu sub-materi terlebih dahulu."); return; }
+          const blob = new OrigBlob([buildMateriPrintHTML(true)], { type: "text/html;charset=utf-8" });
+          const url = origCreate(blob);
+          const w = window.open(url, "_blank");
+          if (w) {
+            toast('Materi dibuka di tab baru. Ketuk "Cetak / Simpan PDF", lalu Bagikan untuk menyimpan.');
+            setTimeout(() => URL.revokeObjectURL(url), 600000);
+          } else {
+            saveOnIOS(blob, "Materi_PROBAVERSE.html");
+          }
+        }
+        window.printMateri = openMateriTab;
+        window.downloadMateriFile = openMateriTab;
       })();
     </script>
   </body>
