@@ -414,6 +414,19 @@
         }
       }
 
+
+      /* ==================== TAMBAHAN: MONITORING GURU REAL-TIME ==================== */
+      @keyframes liveDotPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(0,166,14,.55); } 50% { box-shadow: 0 0 0 5px rgba(0,166,14,0); } }
+      @keyframes liveRowFlash { 0% { background-color: #fef3c7; } 100% { background-color: transparent; } }
+      @keyframes liveToastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+      .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; background: #00a60e; margin-right: 6px; vertical-align: middle; animation: liveDotPulse 1.6s ease-in-out infinite; }
+      .live-row-flash > td { animation: liveRowFlash 2.6s ease-out 1; }
+      #live-toast-wrap { position: fixed; right: 0.75rem; bottom: 1rem; z-index: 70; display: flex; flex-direction: column; gap: 0.5rem; max-width: min(92vw, 340px); pointer-events: none; }
+      .live-toast { background: #0a2a66; color: #fff; border-radius: 0.5rem; padding: 0.6rem 0.8rem; font-size: 12px; line-height: 1.35; box-shadow: 0 8px 24px rgba(10,42,102,.35); border-left: 4px solid #14bf96; animation: liveToastIn .25s ease-out; }
+      .live-toast strong { font-weight: 800; }
+      .live-toast span { opacity: .85; }
+      @media (max-width: 767px) { #live-toast-wrap { bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); } }
+
       @media print {
         body {
           background: #ffffff !important;
@@ -6013,11 +6026,7 @@
             );
             if (userRole === "guru") renderTeacherPanel();
           }
-          if (data && data.config && data.config.teacherPin) {
-            TEACHER_PIN = String(data.config.teacherPin);
-            localStorage.setItem("probaverse_teacher_pin", TEACHER_PIN);
-          }
-          if (data && data.scores && userRole === "guru") {
+          if (data && data.scores && userRole === "guru" && !window.__liveOpen) {
             const normalizedScores = Array.isArray(data.scores)
               ? data.scores
               : Object.values(data.scores).reverse();
@@ -6027,14 +6036,14 @@
             );
             renderTeacherPanel();
           }
-          if (data && data.studentProgress && userRole === "guru") {
+          if (data && data.studentProgress && userRole === "guru" && !window.__liveOpen) {
             localStorage.setItem(
               "probaverse_student_profiles",
               JSON.stringify(data.studentProgress),
             );
             renderTeacherPanel();
           }
-          if (data && data.accessLogs && userRole === "guru") {
+          if (data && data.accessLogs && userRole === "guru" && !window.__liveOpen) {
             const normalizedLogs = Array.isArray(data.accessLogs)
               ? data.accessLogs
               : Object.values(data.accessLogs).sort(
@@ -6096,7 +6105,6 @@
             developer: "Fadhilla Putri Amalia Rosanita Tambunan",
             nim: "250504001",
             institution: "Universitas Samudra",
-            teacherPin: TEACHER_PIN,
             updatedAt: new Date().toISOString(),
           },
           videos: getSavedVideoMap(),
@@ -9852,8 +9860,39 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
       });
 
       /* ==================== KONTROL PERAN SISWA VS GURU & JENJANG ==================== */
-      let TEACHER_PIN =
-        localStorage.getItem("probaverse_teacher_pin") || "SEMANGATGURU";
+      // PIN guru TIDAK disimpan sebagai teks. Hanya hash PBKDF2-SHA256 (dengan garam) yang ada di kode ini.
+      const TEACHER_PIN_RECORD = {"salt":"99e2617a7a7590a4e12ef0a6d4c2534e","iter":150000,"hash":"d6ec9c7d91635d546d4fb53a7603850090001d6421fe7249225cebf168226493"};
+      // Bersihkan sisa PIN lama yang pernah tersimpan di perangkat siswa oleh versi sebelumnya
+      try { localStorage.removeItem("probaverse_teacher_pin"); } catch (e) {}
+
+      function _hexToBytes(h) {
+        const a = new Uint8Array(h.length / 2);
+        for (let i = 0; i < a.length; i++) a[i] = parseInt(h.substr(i * 2, 2), 16);
+        return a;
+      }
+      async function _pinHashHex(pin, saltHex, iter) {
+        const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pin)), "PBKDF2", false, ["deriveBits"]);
+        const bits = await crypto.subtle.deriveBits(
+          { name: "PBKDF2", salt: _hexToBytes(saltHex), iterations: iter, hash: "SHA-256" }, key, 256);
+        return Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+      async function verifyTeacherPin(pin) {
+        try {
+          const hex = await _pinHashHex(pin, TEACHER_PIN_RECORD.salt, TEACHER_PIN_RECORD.iter);
+          const ref = TEACHER_PIN_RECORD.hash;
+          let diff = hex.length ^ ref.length;
+          for (let i = 0; i < ref.length; i++) diff |= (hex.charCodeAt(i) || 0) ^ ref.charCodeAt(i);
+          return diff === 0;
+        } catch (e) { return false; }
+      }
+      // Untuk mengganti PIN: jalankan buatHashPinGuru("PINBARU") di Console browser, lalu tempel hasilnya ke TEACHER_PIN_RECORD
+      window.buatHashPinGuru = async function (pin) {
+        const salt = Array.from(crypto.getRandomValues(new Uint8Array(16))).map((b) => b.toString(16).padStart(2, "0")).join("");
+        const rec = { salt, iter: 150000, hash: await _pinHashHex(pin, salt, 150000) };
+        const out = JSON.stringify(rec);
+        console.log(out);
+        return out;
+      };
       let userRole = sessionStorage.getItem("probaverse_role") || "siswa";
       let loggedStudentName =
         sessionStorage.getItem("probaverse_student_name") || "";
@@ -9978,7 +10017,7 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
           err.classList.remove("hidden");
         }
       }
-      function loginTeacherMode() {
+      async function loginTeacherMode() {
         const pinInput = document.getElementById("teacher-pin-input");
         const tNameInput = document.getElementById("gate-teacher-name");
         const entered = pinInput ? pinInput.value.trim() : "";
@@ -9989,7 +10028,11 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
           );
           return;
         }
-        if (entered !== TEACHER_PIN) {
+        if (!(window.crypto && crypto.subtle)) {
+          showTeacherError("Browser tidak mendukung verifikasi PIN aman. Buka lewat https:// atau gunakan browser terbaru.");
+          return;
+        }
+        if (!(await verifyTeacherPin(entered))) {
           teacherFailCount++;
           if (teacherFailCount >= 5) {
             teacherFailCount = 0;
@@ -10318,7 +10361,7 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
                         ? "bg-[#1865F2]"
                         : "bg-[#D97706]";
                   return `
-            <tr class="hover:bg-[#F7F8FA]">
+            <tr class="hover:bg-[#F7F8FA]" data-ts="${Number(p.ts) || 0}">
               <td class="p-3 font-mono text-[#5F6368]">${idx + 1}</td>
               <td class="p-3 font-bold text-[#21242C]">${escHtml(p.name)}</td>
               <td class="p-3"><span class="tag-pill text-[#0A2A66] border-blue-200 bg-blue-50 font-mono text-[11px]">${escHtml(cleanRombel)}</span></td>
@@ -10374,7 +10417,7 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
             ? deduplicatedLogs
                 .map(
                   (item) => `
-          <tr class="hover:bg-[#F7F8FA]">
+          <tr class="hover:bg-[#F7F8FA]" data-ts="${Number(item.ts) || 0}">
             <td class="p-3 font-mono text-[11px] text-[#5F6368] whitespace-nowrap">${escHtml(item.time || "-")}</td>
             <td class="p-3 font-bold text-[#21242C]">${escHtml(item.name)}</td>
             <td class="p-3 font-mono text-xs text-[#0A2A66]">${escHtml(item.rombel || "-")}</td>
@@ -11009,6 +11052,444 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
       })();
 
       updateSoundToggleUI();
+    </script>
+
+    <script>
+      /* ==================== TAMBAHAN: MONITORING GURU REAL-TIME (Firebase Streaming / SSE) ====================
+         Saat guru login, halaman terhubung langsung ke Firebase lewat EventSource. Setiap aksi siswa
+         (masuk, buka menu, tandai materi selesai, selesai kuis, dapat poin) langsung memperbarui tabel
+         Data Siswa & Monitoring, Log Aktivitas, dan Rekap Nilai tanpa menekan "Segarkan Data". */
+      (function () {
+        let es = null, streamUrl = "", mirror = {}, ready = false, renderT = null, flashEnabled = false;
+        const seenLogs = new Set();
+        const lastMax = { mon: 0, log: 0 };
+        window.__liveOpen = false;
+
+        // Data dari siswa tidak dipercaya: toast dibuat dengan textContent; tabel sudah memakai escHtml.
+        function setPath(path, val) {
+          const parts = path.split("/").filter(Boolean);
+          if (!parts.length) { mirror = val && typeof val === "object" ? val : {}; return; }
+          let node = mirror;
+          for (let i = 0; i < parts.length - 1; i++) {
+            if (!node[parts[i]] || typeof node[parts[i]] !== "object") node[parts[i]] = {};
+            node = node[parts[i]];
+          }
+          const last = parts[parts.length - 1];
+          if (val === null || val === undefined) delete node[last]; else node[last] = val;
+        }
+
+        const STATES = {
+          off:        ["Mode Lokal (Cloud belum diatur)", "#5F6368", "#F7F8FA", "#D6D8DA"],
+          connecting: ["Menyambung ke Live…", "#92400E", "#FFFBEB", "#FCD34D"],
+          live:       ["● LIVE", "#00A60E", "#F0FDF4", "#86EFAC"],
+          reconnect:  ["Terputus, menyambung ulang…", "#92400E", "#FFFBEB", "#FCD34D"],
+          denied:     ["Akses ditolak (cek Rules Firebase)", "#B91C1C", "#FEF2F2", "#FCA5A5"],
+          poll:       ["Mode segar tiap 12 detik", "#5F6368", "#F7F8FA", "#D6D8DA"],
+        };
+        function badge() {
+          let b = document.getElementById("live-monitor-badge");
+          if (b) return b;
+          const anchor = document.querySelector('#sec-teacher-admin button[onclick="pullAllFromCloud()"]');
+          if (!anchor) return null;
+          b = document.createElement("span");
+          b.id = "live-monitor-badge";
+          b.className = "tag-pill font-mono text-[11px] self-center";
+          anchor.parentElement.prepend(b);
+          return b;
+        }
+        function setBadge(state, extra) {
+          const b = badge(); if (!b) return;
+          const st = STATES[state] || STATES.off;
+          b.textContent = st[0] + (extra ? " · " + extra : "");
+          b.style.color = st[1]; b.style.background = st[2]; b.style.borderColor = st[3];
+        }
+
+        function toast(name, rombel, action) {
+          let wrap = document.getElementById("live-toast-wrap");
+          if (!wrap) { wrap = document.createElement("div"); wrap.id = "live-toast-wrap"; document.body.appendChild(wrap); }
+          const t = document.createElement("div");
+          t.className = "live-toast";
+          const a = document.createElement("strong"); a.textContent = String(name || "Siswa");
+          const b = document.createElement("span"); b.textContent = " (" + String(rombel || "-") + ")";
+          const c = document.createElement("span"); c.textContent = String(action || "");
+          t.append(a, b, document.createElement("br"), c);
+          wrap.appendChild(t);
+          while (wrap.children.length > 3) wrap.firstChild.remove();
+          setTimeout(() => t.remove(), 5500);
+        }
+
+        // Siswa dianggap AKTIF bila halamannya masih terbuka: sinyal "lastSeen" dikirim tiap 30 dtk oleh perangkat siswa
+        const ONLINE_MS = 75000;
+        function keyOf(x) {
+          return String((x && x.name) || "").trim().toLowerCase() + "_" + String((x && x.rombel) || "-").split("|")[0].trim();
+        }
+        function isOnline(p, now) {
+          if (!p || !p.name || p.offline === true) return false;
+          const t = Math.max(Number(p.lastSeen) || 0, Number(p.ts) || 0);
+          return t > 0 && now - t < ONLINE_MS;
+        }
+        function onlineKeys(now) {
+          const set = new Set();
+          Object.values(mirror.studentProgress || {}).forEach((p) => { if (isOnline(p, now)) set.add(keyOf(p)); });
+          return set;
+        }
+
+        function decorate() {
+          const now = Date.now();
+          const on = onlineKeys(now);
+          document.querySelectorAll("#monitoring-student-tbody tr[data-ts], #activity-log-tbody tr[data-ts]").forEach((tr) => {
+            const cell = tr.children[1]; if (!cell) return;
+            cell.querySelectorAll(".live-dot").forEach((d) => d.remove());
+            const k = String(cell.textContent || "").trim().toLowerCase() + "_" + String((tr.children[2] && tr.children[2].textContent) || "-").trim();
+            if (on.has(k)) cell.insertAdjacentHTML("afterbegin", '<span class="live-dot" title="Sedang membuka web"></span>');
+          });
+          const logRow = document.querySelector("#activity-log-tbody tr td[colspan]");
+          if (logRow) logRow.textContent = "Belum ada siswa yang sedang membuka web saat ini.";
+          if (es && window.__liveOpen) setBadge("live", on.size + " siswa aktif");
+        }
+
+        function flashNewRows() {
+          [["mon", "#monitoring-student-tbody"], ["log", "#activity-log-tbody"]].forEach(([k, sel]) => {
+            const rows = Array.from(document.querySelectorAll(sel + " tr[data-ts]"));
+            const max = rows.reduce((m, tr) => Math.max(m, Number(tr.dataset.ts) || 0), 0);
+            if (flashEnabled) rows.forEach((tr) => { if ((Number(tr.dataset.ts) || 0) > lastMax[k]) tr.classList.add("live-row-flash"); });
+            lastMax[k] = Math.max(lastMax[k], max);
+          });
+        }
+
+        let lastSig = "";
+        function apply(first) {
+          if (typeof userRole === "undefined" || userRole !== "guru") return;
+          const now = Date.now();
+          const sc = mirror.scores || {};
+          const scores = Array.isArray(sc) ? sc.filter(Boolean) : Object.keys(sc).sort().reverse().map((k) => sc[k]);
+          const profilesRaw = mirror.studentProgress || {};
+          const al = mirror.accessLogs || {};
+          const entries = Array.isArray(al) ? al.map((v, i) => [String(i), v]).filter((e) => e[1]) : Object.entries(al);
+
+          // Tab "Log Aktivitas Akses" hanya berisi siswa yang SEDANG membuka web
+          const on = onlineKeys(now);
+          const realLogs = entries.map((e) => e[1]).filter((l) => l && on.has(keyOf(l)));
+          const latestTs = {};
+          realLogs.forEach((l) => { const k = keyOf(l); const t = Number(l.ts) || 0; if (!(k in latestTs) || t > latestTs[k]) latestTs[k] = t; });
+          const synth = [];
+          Object.values(profilesRaw).forEach((pr) => {
+            if (!pr || !pr.name || !on.has(keyOf(pr))) return;
+            const k = keyOf(pr), t = Number(pr.ts) || 0;
+            if (k in latestTs && latestTs[k] >= t - 5000) return;
+            synth.push({
+              name: pr.name,
+              rombel: String(pr.rombel || "-").split("|")[0].trim(),
+              grade: pr.grade || "",
+              action: pr.lastActivity || "Masuk Kelas",
+              detail: "Sedang membuka web",
+              progressPct: Number(pr.progressPct) || 0,
+              doneTopics: pr.doneTopics || "0/3",
+              time: pr.lastAccess || pr.updatedAt || (t ? new Date(t).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "medium" }) : "-"),
+              ts: t,
+            });
+          });
+          const logs = synth.concat(realLogs).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 300);
+
+          // Tab Data Siswa tetap menampilkan semua siswa (tanpa penanda sinyal aktif)
+          const profiles = {};
+          Object.keys(profilesRaw).forEach((k) => {
+            const { lastSeen, offline, ...rest } = profilesRaw[k] || {};
+            profiles[k] = rest;
+          });
+
+          const sig = JSON.stringify([scores, profiles, logs]);
+          if (!first && sig === lastSig) { decorate(); return; }
+          lastSig = sig;
+
+          localStorage.setItem("probaverse_student_scores", JSON.stringify(scores));
+          localStorage.setItem("probaverse_student_profiles", JSON.stringify(profiles));
+          localStorage.setItem("probaverse_access_logs", JSON.stringify(logs));
+
+          const fresh = [];
+          entries.forEach(([k, v]) => {
+            if (seenLogs.has(k)) return;
+            seenLogs.add(k);
+            if (!first && v && Date.now() - (v.ts || 0) < 90000) fresh.push(v);
+          });
+          fresh.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+          fresh.slice(-3).forEach((v) => toast(v.name, v.rombel, v.action));
+          if (fresh.length > 3) toast("+" + (fresh.length - 3), "", "aktivitas siswa lainnya");
+
+          if (typeof renderTeacherPanel === "function") renderTeacherPanel();
+          flashNewRows();
+          flashEnabled = true;
+          decorate();
+        }
+
+        function schedule() { clearTimeout(renderT); renderT = setTimeout(() => apply(false), 150); }
+
+        async function prune(base) {
+          const al = mirror.accessLogs;
+          if (!al || Array.isArray(al)) return;
+          const keys = Object.keys(al).sort();
+          if (keys.length <= 800) return;
+          const del = {};
+          keys.slice(0, keys.length - 500).forEach((k) => { del[k] = null; });
+          try {
+            await fetch(base + "/probaverse/accessLogs.json", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(del) });
+          } catch (e) {}
+        }
+
+        function closeStream() { if (es) { try { es.close(); } catch (e) {} } es = null; }
+
+        function start() {
+          if (es || typeof userRole === "undefined" || userRole !== "guru") return;
+          const base = typeof getFirebaseUrl === "function" ? getFirebaseUrl() : "";
+          if (!base) { setBadge("off"); return; }
+          if (typeof EventSource === "undefined") { setBadge("poll"); return; }
+          streamUrl = base; ready = false; flashEnabled = false;
+          setBadge("connecting");
+          try { es = new EventSource(base + "/probaverse.json"); } catch (e) { es = null; setBadge("poll"); return; }
+          es.addEventListener("put", (ev) => {
+            let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+            setPath(m.path || "/", m.data);
+            window.__liveOpen = true;
+            if (!ready) { ready = true; apply(true); prune(base); } else schedule();
+          });
+          es.addEventListener("patch", (ev) => {
+            let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+            const prefix = m.path && m.path !== "/" ? m.path : "";
+            Object.keys(m.data || {}).forEach((k) => setPath(prefix + "/" + k, m.data[k]));
+            schedule();
+          });
+          es.addEventListener("cancel", () => { window.__liveOpen = false; setBadge("denied"); closeStream(); });
+          es.addEventListener("auth_revoked", () => { window.__liveOpen = false; setBadge("denied"); closeStream(); });
+          es.addEventListener("error", () => {
+            window.__liveOpen = false;
+            setBadge("reconnect");
+            if (es && es.readyState === 2) closeStream(); // dicoba lagi oleh pengecek 4 detik
+          });
+        }
+
+        function stop() {
+          closeStream();
+          window.__liveOpen = false; ready = false; mirror = {}; flashEnabled = false; lastSig = "";
+          seenLogs.clear(); lastMax.mon = 0; lastMax.log = 0;
+          document.getElementById("live-toast-wrap")?.remove();
+        }
+
+        // ---- Sisi SISWA: sinyal "masih membuka web" tiap 30 detik (hanya saat tab terlihat) ----
+        function studentKey() {
+          const rombel = String(loggedStudentClass || "-").split("|")[0].trim();
+          return (String(loggedStudentName).trim().toLowerCase() + "_" + (rombel || "UMUM")).replace(/[^a-zA-Z0-9_-]/g, "_");
+        }
+        function studentLoggedIn() {
+          if (typeof userRole === "undefined" || userRole !== "siswa" || !loggedStudentName) return false;
+          const gate = document.getElementById("grade-gate-overlay");
+          return !gate || gate.style.display === "none" || gate.classList.contains("hidden");
+        }
+        function sendPresence(online, useBeacon) {
+          if (!studentLoggedIn() || typeof getFirebaseUrl !== "function") return;
+          const base = getFirebaseUrl(); if (!base) return;
+          const body = JSON.stringify({
+            name: String(loggedStudentName).trim(),
+            rombel: String(loggedStudentClass || "-").split("|")[0].trim(),
+            lastSeen: Date.now(),
+            offline: !online,
+          });
+          try {
+            fetch(base + "/probaverse/studentProgress/" + studentKey() + ".json", {
+              method: "PATCH", headers: { "Content-Type": "application/json" }, body, keepalive: !!useBeacon,
+            }).catch(() => {});
+          } catch (e) {}
+        }
+        setInterval(() => { if (document.visibilityState === "visible") sendPresence(true, false); }, 30000);
+        document.addEventListener("visibilitychange", () => sendPresence(document.visibilityState === "visible", true));
+        window.addEventListener("pagehide", () => sendPresence(false, true));
+        window.addEventListener("online", () => sendPresence(true, false));
+        setTimeout(() => { if (document.visibilityState === "visible") sendPresence(true, false); }, 3000);
+
+        // ---- Sisi GURU: cek ulang tiap 15 detik agar siswa yang sudah menutup web otomatis hilang dari daftar ----
+        setInterval(() => { if (typeof userRole !== "undefined" && userRole === "guru" && window.__liveOpen) apply(false); }, 15000);
+
+        window.startLiveMonitoring = start;
+        window.stopLiveMonitoring = stop;
+
+        // Penjaga: mulai saat guru login, berhenti saat keluar, sambung ulang bila putus, restart bila URL Firebase diganti
+        setInterval(() => {
+          if (typeof userRole === "undefined") return;
+          if (userRole !== "guru") { if (es || window.__liveOpen) stop(); return; }
+          if (!es) start();
+          else if (typeof getFirebaseUrl === "function" && getFirebaseUrl() !== streamUrl) { stop(); start(); }
+        }, 4000);
+        setInterval(() => { if (typeof userRole !== "undefined" && userRole === "guru") decorate(); }, 20000);
+        if (typeof userRole !== "undefined" && userRole === "guru") start();
+      })();
+    </script>
+
+    <script>
+      /* ==================== TAMBAHAN: PENCARIAN DATA DI PORTAL GURU ====================
+         Satu kotak pencarian untuk tab Data Siswa, Log Aktivitas, Rekap Nilai, dan Bank Soal.
+         Tetap berlaku saat tabel diperbarui langsung (real-time). */
+      (function () {
+        const TARGETS = [
+          { id: "monitoring-student-tbody", row: ":scope > tr", label: "siswa" },
+          { id: "activity-log-tbody", row: ":scope > tr", label: "siswa" },
+          { id: "teacher-score-tbody", row: ":scope > tr", label: "data nilai" },
+          { id: "t-custom-list", row: ":scope > div", label: "soal" },
+        ];
+        let query = "";
+        let raf = 0;
+
+        function norm(t) {
+          return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+        }
+
+        function emptyNote(host) {
+          let n = document.getElementById("guru-search-empty-" + host.id);
+          if (!n) {
+            n = document.createElement("div");
+            n.id = "guru-search-empty-" + host.id;
+            n.className = "hidden p-4 text-center text-xs text-[#5F6368]";
+            const anchor = host.closest(".overflow-x-auto") || host;
+            anchor.insertAdjacentElement("afterend", n);
+          }
+          return n;
+        }
+
+        function filterOne(t) {
+          const host = document.getElementById(t.id);
+          if (!host) return null;
+          const tokens = norm(query).split(" ").filter(Boolean);
+          const rows = Array.from(host.querySelectorAll(t.row)).filter((r) => !r.querySelector("td[colspan]"));
+          let shown = 0;
+          rows.forEach((r) => {
+            const ok = !tokens.length || tokens.every((tk) => norm(r.textContent).includes(tk));
+            r.style.display = ok ? "" : "none";
+            if (ok) shown++;
+          });
+          const note = emptyNote(host);
+          if (tokens.length && rows.length && !shown) {
+            note.textContent = 'Tidak ada ' + t.label + ' yang cocok dengan "' + query.trim() + '".';
+            note.classList.remove("hidden");
+          } else {
+            note.classList.add("hidden");
+          }
+          return { host, total: rows.length, shown, label: t.label };
+        }
+
+        function applyAll() {
+          const res = TARGETS.map(filterOne).filter(Boolean);
+          const visible = res.find((r) => r.host.offsetParent !== null && !r.host.closest(".hidden"));
+          const cnt = document.getElementById("guru-search-count");
+          const clr = document.getElementById("guru-search-clear");
+          const has = norm(query).length > 0;
+          if (clr) clr.classList.toggle("hidden", !has);
+          if (cnt) {
+            if (has && visible) { cnt.textContent = visible.shown + " dari " + visible.total + " " + visible.label; cnt.classList.remove("hidden"); }
+            else cnt.classList.add("hidden");
+          }
+        }
+        function schedule() { cancelAnimationFrame(raf); raf = requestAnimationFrame(applyAll); }
+
+        function build() {
+          const nav = document.getElementById("gtab-btn-monitoring") && document.getElementById("gtab-btn-monitoring").parentElement;
+          if (!nav || document.getElementById("guru-search-wrap")) return;
+          const wrap = document.createElement("div");
+          wrap.id = "guru-search-wrap";
+          wrap.className = "flex items-center gap-2 p-2 rounded-lg bg-white border border-[#D6D8DA]";
+          wrap.innerHTML =
+            '<i data-lucide="search" class="w-4 h-4 text-[#5F6368] shrink-0 ml-1"></i>' +
+            '<input id="guru-search-input" type="text" autocomplete="off" spellcheck="false" aria-label="Cari data" ' +
+            'placeholder="Cari nama siswa, kelas, aktivitas, atau nilai…" class="field-input flex-1 min-w-0 text-xs">' +
+            '<span id="guru-search-count" class="hidden font-mono text-[11px] text-[#5F6368] whitespace-nowrap"></span>' +
+            '<button id="guru-search-clear" type="button" class="hidden btn-base btn-outline text-xs py-1.5 px-3">Hapus</button>';
+          nav.insertAdjacentElement("afterend", wrap);
+          if (window.lucide && lucide.createIcons) lucide.createIcons();
+
+          const input = wrap.querySelector("#guru-search-input");
+          input.addEventListener("input", () => { query = input.value; applyAll(); });
+          input.addEventListener("keydown", (e) => { if (e.key === "Escape") { input.value = ""; query = ""; applyAll(); } });
+          wrap.querySelector("#guru-search-clear").addEventListener("click", () => { input.value = ""; query = ""; applyAll(); input.focus(); });
+          // Ganti tab -> perbarui penghitung
+          nav.addEventListener("click", () => setTimeout(applyAll, 30));
+        }
+
+        function init() {
+          build();
+          // Tabel dirender ulang (data baru / real-time) -> terapkan pencarian lagi
+          const mo = new MutationObserver(schedule);
+          TARGETS.forEach((t) => { const h = document.getElementById(t.id); if (h) mo.observe(h, { childList: true }); });
+          applyAll();
+        }
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+        else init();
+      })();
+    </script>
+
+    <script>
+      /* ==================== TAMBAHAN: TUJUAN PEMBELAJARAN & RINGKASAN MATERI DI HALAMAN MATERI SISWA ====================
+         Memakai data TP dan poin kesimpulan yang sudah ada di web (PRES_TOPIC_DATA), sebelumnya hanya tampil di mode presentasi guru. */
+      (function () {
+        function ensureBox(id, where, anchor) {
+          let el = document.getElementById(id);
+          if (!el) {
+            el = document.createElement("div");
+            el.id = id;
+            anchor.insertAdjacentElement(where, el);
+          }
+          return el;
+        }
+
+        function renderTP(grade, idx) {
+          const card = document.getElementById("materi-reader-card");
+          if (!card || typeof PRES_TOPIC_DATA === "undefined") return;
+          const d = PRES_TOPIC_DATA[grade + "-" + idx];
+          const header = document.getElementById("mr-title") && document.getElementById("mr-title").closest(".border-b");
+          const grid = card.querySelector(".lg\\:grid-cols-12");
+          const nav = document.getElementById("mr-prev-btn") && document.getElementById("mr-prev-btn").parentElement;
+          const li = (arr) => arr.map((t) => "<li>" + escHtml(t) + "</li>").join("");
+          const fase = (typeof PRES_CP !== "undefined" && PRES_CP[grade]) ? PRES_CP[grade].fase : "";
+
+          // 1) Tujuan Pembelajaran: di atas materi
+          if (header) {
+            const box = ensureBox("mr-tp-box", "afterend", header);
+            if (d && d.tp && d.tp.length) {
+              box.className = "bg-[#F0FDF4] border-l-4 border-[#00A60E] rounded-r-md p-4 sm:p-5";
+              box.innerHTML =
+                '<div class="flex flex-wrap items-center gap-2 mb-2">' +
+                '<span class="text-xs font-extrabold uppercase tracking-wider text-[#00A60E]">🎯 Tujuan Pembelajaran</span>' +
+                (fase ? '<span class="tag-pill text-[#5F6368]">Kelas ' + escHtml(grade) + " • " + escHtml(fase) + "</span>" : "") +
+                "</div>" +
+                '<p class="text-xs text-[#5F6368] mb-2">Setelah mempelajari materi ini, kamu diharapkan mampu:</p>' +
+                '<ol class="list-decimal pl-5 space-y-1.5 text-sm sm:text-[15px] text-[#21242C] leading-relaxed">' + li(d.tp) + "</ol>";
+              box.classList.remove("hidden");
+            } else {
+              box.classList.add("hidden");
+            }
+          }
+
+          // 2) Ringkasan Materi: di bawah materi, sebelum tombol Sebelumnya / Berikutnya
+          if (nav) {
+            const sum = ensureBox("mr-summary-box", "beforebegin", nav);
+            if (d && d.simpul && d.simpul.length) {
+              sum.className = "bg-[#FFFBEB] border-l-4 border-amber-500 rounded-r-md p-4 sm:p-5";
+              sum.innerHTML =
+                '<div class="text-xs font-extrabold uppercase tracking-wider text-[#D97706] mb-2">📌 Ringkasan Materi • Poin Penting</div>' +
+                '<ul class="list-disc pl-5 space-y-1.5 text-sm sm:text-[15px] text-[#21242C] leading-relaxed">' + li(d.simpul) + "</ul>";
+              sum.classList.remove("hidden");
+            } else {
+              sum.classList.add("hidden");
+            }
+          }
+        }
+
+        // Bungkus fungsi pembuka materi yang sudah ada (isinya tidak diubah)
+        const original = window.openMateriReader;
+        if (typeof original === "function") {
+          window.openMateriReader = function (grade, idx) {
+            const r = original.apply(this, arguments);
+            try { renderTP(grade, idx); } catch (e) { console.warn("TP materi:", e); }
+            return r;
+          };
+        }
+      })();
     </script>
   </body>
 </html>
