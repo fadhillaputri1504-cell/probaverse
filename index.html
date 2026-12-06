@@ -11609,5 +11609,151 @@ ${withToolbar ? '<div class="bar"><span>Pratinjau cetak materi</span><button onc
         window.downloadMateriFile = openMateriTab;
       })();
     </script>
+
+    <script>
+      /* ==================== TAMBAHAN: PROGRES BELAJAR IKUT AKUN (SINKRON ANTAR PERANGKAT) ====================
+         Sebelumnya tanda "Selesai" sub-materi hanya tersimpan di browser perangkat itu. Sekarang disimpan per siswa
+         (nama + kelas) di Firebase, dan dipulihkan otomatis saat siswa masuk dari Android, iPhone, atau laptop mana pun.
+         Poin & level sudah tersinkron sebelumnya lewat fitur yang ada. */
+      (function () {
+        const LS_META = "probaverse_completed_meta";
+        const LS_CLAIM = "probaverse_completed_legacy_claimed";
+        const VALID_KEY = /^(X|XI|XII)-[0-2]$/;
+        let syncing = false, pending = false;
+
+        const base = () => (typeof getFirebaseUrl === "function" ? getFirebaseUrl() : "");
+        const loggedIn = () => typeof userRole !== "undefined" && userRole === "siswa" && !!loggedStudentName;
+
+        function loadAll() { try { return JSON.parse(localStorage.getItem(LS_META) || "{}") || {}; } catch (e) { return {}; } }
+        function saveAll(all) { try { localStorage.setItem(LS_META, JSON.stringify(all)); } catch (e) {} }
+
+        // Data dari cloud tidak dipercaya: hanya kunci materi yang sah, d = 0/1, t = angka
+        function sanitize(raw) {
+          const out = {};
+          if (!raw || typeof raw !== "object") return out;
+          Object.keys(raw).forEach((k) => {
+            const v = raw[k];
+            if (VALID_KEY.test(k) && v && typeof v === "object") out[k] = { d: v.d ? 1 : 0, t: Number(v.t) || 0 };
+          });
+          return out;
+        }
+        // Gabungkan per materi: yang terbaru menang (agar "batal selesai" di satu perangkat juga ikut)
+        function merge(a, b) {
+          const out = {};
+          new Set([...Object.keys(a || {}), ...Object.keys(b || {})]).forEach((k) => {
+            const x = a && a[k], y = b && b[k];
+            out[k] = x && y ? ((Number(y.t) || 0) > (Number(x.t) || 0) ? y : x) : x || y;
+          });
+          return out;
+        }
+        function toMap(meta) {
+          const m = {};
+          Object.keys(meta || {}).forEach((k) => { if (meta[k] && meta[k].d) m[k] = true; });
+          return m;
+        }
+        const sig = (m) => JSON.stringify(Object.keys(m).sort());
+
+        function applyToUI(meta) {
+          try { localStorage.setItem("probaverse_completed_topics", JSON.stringify(toMap(meta))); } catch (e) {}
+          if (typeof updateStudentProgressUI === "function") updateStudentProgressUI();
+        }
+
+        async function push(k, meta) {
+          const url = base(); if (!url) return;
+          try {
+            await fetch(url + "/probaverse/studentState/" + k + ".json", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: String(loggedStudentName).trim(),
+                rombel: String(loggedStudentClass || "-").split("|")[0].trim(),
+                completed: meta,
+                updatedAt: new Date().toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" }),
+              }),
+            });
+          } catch (e) {}
+        }
+
+        async function sync(withLog) {
+          if (!loggedIn()) return;
+          if (syncing) { pending = true; return; }
+          syncing = true;
+          try {
+            const k = ptsStudentKey();
+            const all = loadAll();
+            let local = all[k];
+            if (!local) {
+              // Pertama kali siswa ini di perangkat ini. Progres lama perangkat (versi sebelumnya) diberikan ke siswa pertama saja.
+              local = {};
+              if (!localStorage.getItem(LS_CLAIM)) {
+                const legacy = typeof getCompletedTopicsMap === "function" ? getCompletedTopicsMap() : {};
+                Object.keys(legacy).forEach((x) => { if (legacy[x] && VALID_KEY.test(x)) local[x] = { d: 1, t: 1 }; });
+                try { localStorage.setItem(LS_CLAIM, "1"); } catch (e) {}
+              }
+            }
+            let cloud = null;
+            const url = base();
+            if (url) {
+              try {
+                const r = await fetch(url + "/probaverse/studentState/" + k + ".json");
+                if (r.ok) { const j = await r.json(); cloud = sanitize(j && j.completed); }
+              } catch (e) {}
+            }
+            const merged = merge(local, cloud || {});
+            all[k] = merged; saveAll(all);
+            applyToUI(merged);
+            if (cloud !== null && JSON.stringify(merged) !== JSON.stringify(cloud)) await push(k, merged);
+            if (cloud === null && url === "") { /* mode lokal saja */ }
+            if (withLog && sig(toMap(merged)) !== sig(toMap(local)) && typeof recordStudentActivity === "function") {
+              recordStudentActivity("Sinkron Progres", "Progres belajar dipulihkan dari akun (perangkat lain)");
+            }
+          } finally {
+            syncing = false;
+            if (pending) { pending = false; sync(false); }
+          }
+        }
+
+        // Dipanggil setelah siswa menandai / membatalkan tanda selesai
+        function onLocalChange() {
+          if (!loggedIn()) return;
+          const k = ptsStudentKey();
+          const all = loadAll();
+          const meta = all[k] || {};
+          const map = typeof getCompletedTopicsMap === "function" ? getCompletedTopicsMap() : {};
+          new Set([...Object.keys(map), ...Object.keys(meta)]).forEach((x) => {
+            if (!VALID_KEY.test(x)) return;
+            const d = map[x] ? 1 : 0;
+            if (!meta[x] || (meta[x].d ? 1 : 0) !== d) meta[x] = { d, t: Date.now() };
+          });
+          all[k] = meta; saveAll(all);
+          sync(false);
+        }
+
+        // Bungkus fungsi yang sudah ada (isinya tidak diubah)
+        const origToggle = window.toggleCurrentTopicCompleted;
+        if (typeof origToggle === "function") {
+          window.toggleCurrentTopicCompleted = function () {
+            const r = origToggle.apply(this, arguments);
+            try { onLocalChange(); } catch (e) {}
+            return r;
+          };
+        }
+        const origEnter = window.enterStudentClass;
+        if (typeof origEnter === "function") {
+          window.enterStudentClass = function () {
+            const r = origEnter.apply(this, arguments);
+            try { if (loggedIn()) sync(true); } catch (e) {}
+            return r;
+          };
+        }
+
+        // Sesi yang masih terbuka saat halaman dimuat ulang, kembali ke tab, atau jaringan kembali
+        document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync(false); });
+        window.addEventListener("online", () => sync(false));
+        setInterval(() => { if (document.visibilityState === "visible") sync(false); }, 45000);
+        setTimeout(() => { if (loggedIn()) sync(false); }, 1500);
+        window.__syncStudentState = sync;
+      })();
+    </script>
   </body>
 </html>
